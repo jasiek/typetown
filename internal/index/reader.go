@@ -3,6 +3,7 @@ package index
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -29,6 +30,7 @@ type Index struct {
 	postings []byte
 	hotList  []byte
 	ccHot    []byte
+	tz       *tzStore // optional auxiliary timezones.bin; nil when absent
 }
 
 // OpenOptions tunes how an index is brought into memory.
@@ -123,6 +125,20 @@ func OpenWith(dir string, opts OpenOptions) (ix *Index, err error) {
 	if idx.ccHotFST, err = vellum.Open(filepath.Join(dir, countryHotFSTFile)); err != nil {
 		return nil, fmt.Errorf("open country hot fst: %w", err)
 	}
+
+	// Speculatively load the auxiliary timezone dataset when present; its
+	// absence is not an error and simply leaves timezone lookups unavailable.
+	if mp, terr := openMapping(filepath.Join(dir, timezonesFile), !opts.NoMmap); terr == nil {
+		idx.mapped = append(idx.mapped, mp)
+		store, serr := openTZStore(mp.data, m.Records)
+		if serr != nil {
+			return nil, fmt.Errorf("open %s: %w", timezonesFile, serr)
+		}
+		idx.tz = store
+	} else if !errors.Is(terr, os.ErrNotExist) {
+		return nil, terr
+	}
+
 	return idx, nil
 }
 
@@ -168,6 +184,7 @@ func (ix *Index) Close() error {
 	}
 	ix.mapped = nil
 	ix.records, ix.offsets, ix.postings, ix.hotList, ix.ccHot = nil, nil, nil, nil, nil
+	ix.tz = nil
 	return err
 }
 
@@ -644,6 +661,9 @@ func (ix *Index) decode(ord uint32) (Result, error) {
 	}
 	if reg > 0 && int(reg) < len(ix.m.Regions) {
 		res.Region = ix.m.Regions[reg]
+	}
+	if ix.tz != nil {
+		res.Timezone = ix.tz.timezoneOf(ord)
 	}
 	return res, nil
 }

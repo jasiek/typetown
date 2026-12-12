@@ -11,6 +11,7 @@
 //	hot.bin        per hot prefix, a precomputed top-K in descending score order
 //	countryhot.fst the same, per country: country + prefix -> countryhot.bin offset
 //	countryhot.bin per country's hot prefix, its top-K in descending score order
+//	timezones.bin  optional auxiliary file: per-record timezone IDs and IANA TZif rules
 //
 // Keys in names.fst lead with the record's country (see appendCountryKey), so
 // every country's names form one contiguous range. A query restricted to some
@@ -39,6 +40,7 @@ const (
 
 	countryHotFSTFile = "countryhot.fst"
 	countryHotFile    = "countryhot.bin"
+	timezonesFile     = "timezones.bin"
 
 	// coordScale converts degrees to the fixed-point integers stored in records.
 	// GeoNames publishes five decimal places, i.e. about one metre.
@@ -95,5 +97,6 @@ type Result struct {
 	Lon        float64 `json:"lon"`
 	Population int64   `json:"population"`
 	Kind       string  `json:"kind"`
+	Timezone   string  `json:"timezone,omitempty"`
 	Score      float64 `json:"score"`
 }

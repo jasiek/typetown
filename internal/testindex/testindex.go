@@ -22,6 +22,7 @@ type Place struct {
 	Country     string
 	Admin1      string
 	Population  string
+	Timezone    string
 }
 
 // Default is a small set chosen to exercise the cases that matter: a dominant
@@ -29,14 +30,14 @@ type Place struct {
 // only coordinates can separate, a city-state with no first-order division, and
 // a name that is not plain ASCII.
 var Default = []Place{
-	{"2643743", "London", "51.50853", "-0.12574", "PPLC", "GB", "ENG", "8961989"},
-	{"4298960", "London", "37.12898", "-84.08326", "PPLA2", "US", "KY", "8126"},
-	{"3466512", "Londrina", "-23.31028", "-51.16278", "PPLA2", "BR", "18", "581382"},
-	{"1880252", "Singapore", "1.28967", "103.85007", "PPLC", "SG", "00", "3547809"},
-	{"2761369", "Wien", "48.20849", "16.37208", "PPLC", "AT", "09", "1691468"},
-	{"2207266", "Springfield", "-43.31667", "172.16667", "PPL", "NZ", "E9", "200000"},
-	{"4250542", "Springfield", "39.80172", "-89.64371", "PPL", "US", "IL", "100000"},
-	{"4409896", "Springfield", "37.21533", "-93.29824", "PPL", "US", "MO", "170188"},
+	{"2643743", "London", "51.50853", "-0.12574", "PPLC", "GB", "ENG", "8961989", "Europe/London"},
+	{"4298960", "London", "37.12898", "-84.08326", "PPLA2", "US", "KY", "8126", "America/New_York"},
+	{"3466512", "Londrina", "-23.31028", "-51.16278", "PPLA2", "BR", "18", "581382", "America/Sao_Paulo"},
+	{"1880252", "Singapore", "1.28967", "103.85007", "PPLC", "SG", "00", "3547809", "Asia/Singapore"},
+	{"2761369", "Wien", "48.20849", "16.37208", "PPLC", "AT", "09", "1691468", "Europe/Vienna"},
+	{"2207266", "Springfield", "-43.31667", "172.16667", "PPL", "NZ", "E9", "200000", "Pacific/Auckland"},
+	{"4250542", "Springfield", "39.80172", "-89.64371", "PPL", "US", "IL", "100000", "America/Chicago"},
+	{"4409896", "Springfield", "37.21533", "-93.29824", "PPL", "US", "MO", "170188", "America/Chicago"},
 }
 
 var admin1 = map[string]string{
@@ -65,6 +66,7 @@ func Build(t *testing.T, places ...Place) string {
 		cols[6], cols[7] = "P", p.FeatureCode
 		cols[8], cols[10] = p.Country, p.Admin1
 		cols[14] = p.Population
+		cols[17] = p.Timezone
 		rows = append(rows, strings.Join(cols, "\t"))
 	}
 	dumpPath := filepath.Join(dir, "allCountries.zip")

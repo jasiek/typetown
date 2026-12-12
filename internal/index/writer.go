@@ -29,7 +29,12 @@ type BuildOptions struct {
 	// HotThreshold overrides how many keys a prefix needs before it earns a
 	// precomputed shortlist. Zero selects the default.
 	HotThreshold int
-	Progress     func(stage string, n int)
+	// NoTimezones skips writing the auxiliary timezones.bin dataset.
+	NoTimezones bool
+	// TZDataPath overrides where IANA TZif files are read from (a zoneinfo
+	// directory or zip archive). Empty auto-discovers system or Go tzdata.
+	TZDataPath string
+	Progress   func(stage string, n int)
 }
 
 // keyRef is one edge from a name to a record, held in a flat slice with the key
@@ -52,6 +57,7 @@ type builder struct {
 	recOffsets []uint32  // ordinal -> offset into records.bin
 	prominence []float32 // ordinal -> prominence
 	recCountry []uint16  // ordinal -> country index, which leads its names.fst keys
+	recTZ      []uint16  // ordinal -> 1-based timezone index (0 = unassigned)
 	idToOrd    map[int32]uint32
 
 	countries    []string
@@ -61,6 +67,8 @@ type builder struct {
 	regionIdx    map[string]int
 	features     []string
 	featureIdx   map[string]int
+	tzs          []string
+	tzIdx        map[string]uint16
 }
 
 // Build reads the GeoNames inputs and writes a queryable index into OutDir.
@@ -83,6 +91,7 @@ func Build(opts BuildOptions) (*Manifest, error) {
 		opts: opts, tables: tables,
 		idToOrd:    make(map[int32]uint32, 1<<20),
 		countryIdx: map[string]int{}, regionIdx: map[string]int{}, featureIdx: map[string]int{},
+		tzIdx: map[string]uint16{},
 	}
 	if err := b.writeRecords(); err != nil {
 		return nil, err
@@ -120,6 +129,13 @@ func (b *builder) writeRecords() error {
 			return fmt.Errorf("more than %d countries: a names.fst key cannot tell them apart", maxCountries)
 		}
 		b.recCountry = append(b.recCountry, uint16(cc))
+		if !b.opts.NoTimezones {
+			tzID, err := b.internTimezone(r.Timezone)
+			if err != nil {
+				return err
+			}
+			b.recTZ = append(b.recTZ, tzID)
+		}
 		n, err := w.Write(buf)
 		if err != nil {
 			return fmt.Errorf("write record: %w", err)
@@ -328,6 +344,13 @@ func (b *builder) writeIndex() (*Manifest, error) {
 		return nil, fmt.Errorf("flush postings: %w", err)
 	}
 	b.opts.Progress("keys", nkeys)
+
+	if !b.opts.NoTimezones {
+		if err := b.writeTimezones(); err != nil {
+			return nil, err
+		}
+		b.opts.Progress("timezones", len(b.tzs))
+	}
 
 	m := &Manifest{
 		Version: FormatVersion, Built: time.Now().UTC().Format(time.RFC3339),
