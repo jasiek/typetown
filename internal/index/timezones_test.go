@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasiek/typetown/internal/geonames"
 	"github.com/jasiek/typetown/internal/tz"
 )
 
@@ -272,5 +273,75 @@ func TestTimezonesSafeAfterCloseAndConcurrent(t *testing.T) {
 	got := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC).In(loc)
 	if got.Hour() != 7 {
 		t.Errorf("Location after Close gave hour %d, want 7", got.Hour())
+	}
+}
+
+func TestRebuildNoTimezonesRemovesStaleFile(t *testing.T) {
+	dir := t.TempDir()
+	rows := []string{
+		dumpRowTZ("1", "London", "51.50853", "-0.12574", "PPLC", "GB", "ENG", "8961989", "Europe/London"),
+		dumpRowTZ("2", "New York", "40.71427", "-74.00597", "PPL", "US", "NY", "8804190", "America/New_York"),
+	}
+	dumpPath := filepath.Join(dir, "allCountries.zip")
+	writeZip(t, dumpPath, "allCountries.txt", strings.Join(rows, "\n")+"\n")
+	admin1Path := filepath.Join(dir, "admin1CodesASCII.txt")
+	if err := os.WriteFile(admin1Path, []byte("GB.ENG\tEngland\tEngland\t1\nUS.NY\tNew York\tNew York\t2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	countryPath := filepath.Join(dir, "countryInfo.txt")
+	if err := os.WriteFile(countryPath, []byte("#ISO\tISO3\tISO-Numeric\tfips\tCountry\nGB\tGBR\t826\tUK\tUnited Kingdom\nUS\tUSA\t840\tUS\tUnited States\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(dir, "index")
+	// First build with timezones enabled.
+	if _, err := Build(BuildOptions{
+		DumpPath: dumpPath, Admin1Path: admin1Path, CountryPath: countryPath, OutDir: out,
+	}); err != nil {
+		t.Fatalf("first Build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, timezonesFile)); err != nil {
+		t.Fatalf("expected %s after first build: %v", timezonesFile, err)
+	}
+
+	// Rebuild into the same directory with NoTimezones and a different record count.
+	if _, err := Build(BuildOptions{
+		DumpPath: dumpPath, Admin1Path: admin1Path, CountryPath: countryPath, OutDir: out,
+		Filter:      geonames.Filter{Countries: map[string]bool{"GB": true}},
+		NoTimezones: true,
+	}); err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, timezonesFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale %s still exists after NoTimezones rebuild (err=%v)", timezonesFile, err)
+	}
+	ix, err := Open(out)
+	if err != nil {
+		t.Fatalf("Open after NoTimezones rebuild: %v", err)
+	}
+	defer ix.Close()
+	if ix.HasTimezones() {
+		t.Error("HasTimezones() = true after NoTimezones rebuild, want false")
+	}
+}
+
+func TestOpenTZStoreRejectsOverflowSpans(t *testing.T) {
+	buf := make([]byte, tzHeaderSize+tzZoneEntrySize+4)
+	copy(buf[0:4], tzMagic)
+	binary.LittleEndian.PutUint16(buf[4:6], tzFormatVersion)
+	binary.LittleEndian.PutUint32(buf[8:12], 0)                             // recordCount
+	binary.LittleEndian.PutUint32(buf[12:16], 1)                            // zoneCount
+	binary.LittleEndian.PutUint32(buf[16:20], tzHeaderSize)                 // recArrayOff
+	binary.LittleEndian.PutUint32(buf[20:24], tzHeaderSize)                 // zoneTableOff
+	binary.LittleEndian.PutUint32(buf[24:28], tzHeaderSize+tzZoneEntrySize) // blobOff
+
+	ent := buf[tzHeaderSize : tzHeaderSize+tzZoneEntrySize]
+	binary.LittleEndian.PutUint32(ent[0:4], 0xFFFFFFFF) // nameOff
+	binary.LittleEndian.PutUint32(ent[4:8], 2)          // nameLen (would wrap uint32)
+	binary.LittleEndian.PutUint32(ent[8:12], tzHeaderSize+tzZoneEntrySize)
+	binary.LittleEndian.PutUint32(ent[12:16], 4)
+
+	if _, err := openTZStore(buf, 0); err == nil {
+		t.Fatal("openTZStore accepted wrapping uint32 span, want error")
 	}
 }

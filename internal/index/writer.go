@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -350,6 +351,8 @@ func (b *builder) writeIndex() (*Manifest, error) {
 			return nil, err
 		}
 		b.opts.Progress("timezones", len(b.tzs))
+	} else if err := os.Remove(filepath.Join(b.opts.OutDir, timezonesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("remove stale %s: %w", timezonesFile, err)
 	}
 
 	m := &Manifest{

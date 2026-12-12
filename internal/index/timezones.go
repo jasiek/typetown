@@ -44,7 +44,7 @@ const (
 //	  zoneCount * 16 bytes: (nameOff, nameLen, tzifOff, tzifLen uint32)
 //
 //	Blob section at blobOff:
-//	  UTF-8 zone names and deduplicated raw RFC 8536/9636 TZif files.
+//	  UTF-8 zone names and deduplicated raw RFC 8536 TZif (v1–v3) files.
 type tzStore struct {
 	data        []byte
 	recArray    []byte
@@ -66,6 +66,9 @@ type tzEntry struct {
 func openTZStore(data []byte, wantRecords int) (*tzStore, error) {
 	if len(data) < tzHeaderSize {
 		return nil, fmt.Errorf("truncated header (%d bytes)", len(data))
+	}
+	if uint64(len(data)) > math.MaxUint32 {
+		return nil, fmt.Errorf("exceeds maximum size (%d bytes)", len(data))
 	}
 	if string(data[:4]) != tzMagic {
 		return nil, fmt.Errorf("bad magic %q", data[:4])
@@ -108,13 +111,15 @@ func openTZStore(data []byte, wantRecords int) (*tzStore, error) {
 		tzifOff := binary.LittleEndian.Uint32(data[off+8 : off+12])
 		tzifLen := binary.LittleEndian.Uint32(data[off+12 : off+16])
 
-		if uint64(nameOff) < blobOff || uint64(nameOff)+uint64(nameLen) > fileLen || nameLen == 0 {
+		nameEnd := uint64(nameOff) + uint64(nameLen)
+		if uint64(nameOff) < blobOff || nameEnd > fileLen || nameLen == 0 {
 			return nil, fmt.Errorf("zone %d name [%d,+%d) out of bounds", i, nameOff, nameLen)
 		}
-		if uint64(tzifOff) < blobOff || uint64(tzifOff)+uint64(tzifLen) > fileLen || tzifLen == 0 {
+		tzifEnd := uint64(tzifOff) + uint64(tzifLen)
+		if uint64(tzifOff) < blobOff || tzifEnd > fileLen || tzifLen == 0 {
 			return nil, fmt.Errorf("zone %d TZif [%d,+%d) out of bounds", i, tzifOff, tzifLen)
 		}
-		name := string(data[nameOff : nameOff+nameLen]) // copies out of mapped slice
+		name := string(data[uint64(nameOff):nameEnd]) // copies out of mapped slice
 		zones[i] = tzEntry{name: name, tzifOff: tzifOff, tzifLen: tzifLen}
 		byName[name] = i
 	}
@@ -163,7 +168,8 @@ func (s *tzStore) zone(name string) (*tz.Zone, error) {
 	}
 	e := &s.zones[i]
 	e.once.Do(func() {
-		raw := s.data[e.tzifOff : e.tzifOff+e.tzifLen]
+		start := uint64(e.tzifOff)
+		raw := s.data[start : start+uint64(e.tzifLen)]
 		e.zone, e.err = tz.Parse(e.name, raw)
 	})
 	if e.err != nil {
