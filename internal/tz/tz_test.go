@@ -2,9 +2,11 @@ package tz
 
 import (
 	"archive/zip"
+	"encoding/binary"
 	"errors"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -318,5 +320,84 @@ func TestSourceValidation(t *testing.T) {
 		if _, err := src.Load(bad); err == nil {
 			t.Errorf("Load(%q) succeeded, want error", bad)
 		}
+	}
+}
+
+// buildSyntheticTZif constructs a minimal TZif v2/v3/v4 binary with zero
+// transitions, one local time type, optional leap records, and an optional
+// POSIX footer.
+func buildSyntheticTZif(ver byte, leapcnt uint32, footer string) []byte {
+	writeBlock := func(v byte, is64 bool, leaps uint32) []byte {
+		var hdr [tzifHeaderLen]byte
+		copy(hdr[0:4], tzifMagic)
+		hdr[4] = v
+		binary.BigEndian.PutUint32(hdr[28:32], leaps) // leapcnt
+		binary.BigEndian.PutUint32(hdr[36:40], 1)     // typecnt = 1
+		binary.BigEndian.PutUint32(hdr[40:44], 4)     // charcnt = 4 ("STD\0")
+		var out []byte
+		out = append(out, hdr[:]...)
+		// 1 ttinfo: offset 0, isDST 0, desigIdx 0
+		out = append(out, 0, 0, 0, 0, 0, 0)
+		// abbrev
+		out = append(out, 'S', 'T', 'D', 0)
+		// leap records (8 bytes in v1, 12 bytes in v2+)
+		leapSize := 8
+		if is64 {
+			leapSize = 12
+		}
+		out = append(out, make([]byte, int(leaps)*leapSize)...)
+		return out
+	}
+
+	var b []byte
+	b = append(b, writeBlock(ver, false, leapcnt)...)
+	if ver != 0 {
+		b = append(b, writeBlock(ver, true, leapcnt)...)
+		b = append(b, '\n')
+		b = append(b, footer...)
+		b = append(b, '\n')
+	}
+	return b
+}
+
+func TestPOSIXTransitionNearNewYear(t *testing.T) {
+	// STD-2DST,J1/0,J182/0: standard offset is UTC+2, DST is UTC+3.
+	// J1/0 in UTC+2 occurs on Dec 31 22:00 UTC of the previous UTC year, jumping
+	// local clocks from 2025-01-01 00:00 STD to 2025-01-01 01:00 DST.
+	raw := buildSyntheticTZif('2', 0, "STD-2DST,J1/0,J182/0")
+	z, err := Parse("Test/NewYear", raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	// 2025-01-01 01:30 local occurs ONCE at 2024-12-31 22:30 UTC (must not be ambiguous).
+	got, err := z.ToUTC(time.Date(2025, 1, 1, 1, 30, 0, 0, time.UTC), DSTStrict)
+	want := time.Date(2024, 12, 31, 22, 30, 0, 0, time.UTC)
+	if err != nil || !got.Equal(want) {
+		t.Errorf("2025-01-01 01:30 local = (%v, %v), want %v", got, err, want)
+	}
+
+	// 2025-01-01 00:30 local falls inside the spring-forward gap.
+	if _, err := z.ToUTC(time.Date(2025, 1, 1, 0, 30, 0, 0, time.UTC), DSTStrict); !errors.Is(err, ErrNonExistentTime) {
+		t.Errorf("2025-01-01 00:30 local err = %v, want ErrNonExistentTime", err)
+	}
+
+	// 2024-12-31 23:30 local occurs once at 2024-12-31 21:30 UTC.
+	got, err = z.ToUTC(time.Date(2024, 12, 31, 23, 30, 0, 0, time.UTC), DSTStrict)
+	want = time.Date(2024, 12, 31, 21, 30, 0, 0, time.UTC)
+	if err != nil || !got.Equal(want) {
+		t.Errorf("2024-12-31 23:30 local = (%v, %v), want %v", got, err, want)
+	}
+}
+
+func TestParseRejectsV4AndLeapSeconds(t *testing.T) {
+	v4 := buildSyntheticTZif('4', 0, "UTC0")
+	if _, err := Parse("Test/V4", v4); err == nil || !strings.Contains(err.Error(), "unsupported TZif version") {
+		t.Errorf("v4 Parse err = %v, want unsupported TZif version", err)
+	}
+
+	right := buildSyntheticTZif('2', 1, "UTC0")
+	if _, err := Parse("Test/Right", right); err == nil || !strings.Contains(err.Error(), "leap-second") {
+		t.Errorf("leap-second Parse err = %v, want leap-second error", err)
 	}
 }

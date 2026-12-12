@@ -71,7 +71,7 @@ type Zone struct {
 	loc       *time.Location
 }
 
-// Parse decodes raw RFC 8536 / RFC 9636 TZif bytes for the named timezone.
+// Parse decodes raw RFC 8536 TZif (versions 1–3) bytes for the named timezone.
 // The returned Zone copies all data it needs and is safe to retain after the
 // backing byte slice is released or unmapped.
 func Parse(name string, data []byte) (*Zone, error) {
@@ -79,14 +79,14 @@ func Parse(name string, data []byte) (*Zone, error) {
 		return nil, fmt.Errorf("tz %q: not a TZif file", name)
 	}
 	ver := data[4]
-	if ver != 0 && ver != '2' && ver != '3' && ver != '4' {
-		return nil, fmt.Errorf("tz %q: unsupported TZif version %q", name, ver)
+	if ver != 0 && ver != '2' && ver != '3' {
+		return nil, fmt.Errorf("tz %q: unsupported TZif version %q (supported: 1, 2, 3)", name, ver)
 	}
 
 	is64 := false
 	pos := 0
 	if ver != 0 {
-		// Version 2/3/4 files start with a 32-bit v1 block for backwards
+		// Version 2/3 files start with a 32-bit v1 block for backwards
 		// compatibility, followed immediately by a 64-bit block and POSIX footer.
 		v1End, err := skipBlock(data, false)
 		if err != nil {
@@ -196,6 +196,9 @@ func parseBlock(b []byte, is64 bool) ([]zoneType, []transition, []byte, error) {
 	}
 	if c.typecnt == 0 {
 		return nil, nil, nil, fmt.Errorf("no local time types")
+	}
+	if c.leapcnt != 0 {
+		return nil, nil, nil, fmt.Errorf("leap-second TZif files (leapcnt=%d) are not supported; use POSIX tzdata", c.leapcnt)
 	}
 	end, err := skipBlock(b, is64)
 	if err != nil {
@@ -548,43 +551,85 @@ func (p *posixRule) lookup(sec, minStart int64) zoneInterval {
 		}
 	}
 
+	// A local transition rule can land in the adjacent UTC year (for example,
+	// J1/0 in UTC+2 occurs on Dec 31 22:00 UTC of the previous year). Compute
+	// transitions across [year-2, year+2] so we always bracket sec with true
+	// transition instants rather than synthetic Jan 1 UTC boundaries.
+	type posixEvent struct {
+		when   int64
+		offset int32
+		name   string
+		isDST  bool
+	}
 	year := time.Unix(sec, 0).UTC().Year()
-	yStart := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
-	yEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
+	var events [10]posixEvent
+	n := 0
+	for y := year - 2; y <= year+2; y++ {
+		events[n] = posixEvent{
+			when:   ruleUTC(y, p.start, p.stdOffset),
+			offset: p.dstOffset,
+			name:   p.dstName,
+			isDST:  true,
+		}
+		n++
+		events[n] = posixEvent{
+			when:   ruleUTC(y, p.end, p.dstOffset),
+			offset: p.stdOffset,
+			name:   p.stdName,
+			isDST:  false,
+		}
+		n++
+	}
 
-	startUTC := ruleUTC(year, p.start, p.stdOffset)
-	endUTC := ruleUTC(year, p.end, p.dstOffset)
+	// Insertion-sort chronologically; on an exact tie (e.g. permanent DST where
+	// end(y) == start(y+1)), place end before start so start wins when collapsed.
+	for i := 1; i < n; i++ {
+		cur := events[i]
+		j := i - 1
+		for j >= 0 && (events[j].when > cur.when || (events[j].when == cur.when && events[j].isDST && !cur.isDST)) {
+			events[j+1] = events[j]
+			j--
+		}
+		events[j+1] = cur
+	}
 
-	stdName, dstName := p.stdName, p.dstName
-	stdOff, dstOff := p.stdOffset, p.dstOffset
-	stdDST, dstDST := false, true
+	// Collapse coincident transitions (keeping the last, which is DST on ties).
+	m := 0
+	for i := 0; i < n; i++ {
+		if m > 0 && events[m-1].when == events[i].when {
+			events[m-1] = events[i]
+		} else {
+			events[m] = events[i]
+			m++
+		}
+	}
 
-	// Southern hemisphere (or negative-DST like Europe/Dublin): the "end"
-	// transition happens earlier in the calendar year than "start".
-	if endUTC < startUTC {
-		startUTC, endUTC = endUTC, startUTC
-		stdName, dstName = dstName, stdName
-		stdOff, dstOff = dstOff, stdOff
-		stdDST, dstDST = dstDST, stdDST
+	// Find the largest index i with events[i].when <= sec.
+	idx := -1
+	for i := 0; i < m; i++ {
+		if events[i].when <= sec {
+			idx = i
+		} else {
+			break
+		}
 	}
 
 	var iv zoneInterval
 	switch {
-	case sec < startUTC:
-		iv = zoneInterval{
-			start: yStart, end: startUTC,
-			offset: stdOff, name: stdName, isDST: stdDST,
+	case idx < 0:
+		// Defensive fallback if sec preceded every generated event.
+		first := events[0]
+		if first.isDST {
+			iv = zoneInterval{start: math.MinInt64, end: first.when, offset: p.stdOffset, name: p.stdName, isDST: false}
+		} else {
+			iv = zoneInterval{start: math.MinInt64, end: first.when, offset: p.dstOffset, name: p.dstName, isDST: true}
 		}
-	case sec >= endUTC:
-		iv = zoneInterval{
-			start: endUTC, end: yEnd,
-			offset: stdOff, name: stdName, isDST: stdDST,
-		}
+	case idx == m-1:
+		ev := events[idx]
+		iv = zoneInterval{start: ev.when, end: math.MaxInt64, offset: ev.offset, name: ev.name, isDST: ev.isDST}
 	default:
-		iv = zoneInterval{
-			start: startUTC, end: endUTC,
-			offset: dstOff, name: dstName, isDST: dstDST,
-		}
+		ev := events[idx]
+		iv = zoneInterval{start: ev.when, end: events[idx+1].when, offset: ev.offset, name: ev.name, isDST: ev.isDST}
 	}
 	if iv.start < minStart {
 		iv.start = minStart
