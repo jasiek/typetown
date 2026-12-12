@@ -22,6 +22,7 @@ type Record struct {
 	FeatureCode string // PPL, PPLA, PPLC, ...
 	Lat, Lon    float64
 	Population  int64
+	Timezone    string // IANA timezone identifier, e.g. "Europe/London"; may be empty
 }
 
 // Live reports whether a feature code denotes a place that still exists.

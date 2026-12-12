@@ -101,6 +101,7 @@ func ReadDump(path string, f Filter, fn func(*Record) error) error {
 			CountryCode: cols[colCountry],
 			Admin1Code:  cols[colAdmin1],
 			FeatureCode: cols[colFeatureCode],
+			Timezone:    cols[colTimezone],
 		}
 		id, err := strconv.ParseInt(cols[colID], 10, 32)
 		if err != nil {
