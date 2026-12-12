@@ -37,6 +37,7 @@ type live struct {
 	opts index.SearchOptions
 	ui   io.Writer // the terminal, redrawn constantly
 	out  io.Writer // where the final selection is written
+	now  func() time.Time
 	json bool
 
 	fd    int
@@ -61,7 +62,7 @@ func liveSearch(env Env, ix *index.Index, opts index.SearchOptions, asJSON bool,
 		}
 	}()
 
-	l := &live{ix: ix, opts: opts, ui: env.Stderr, out: env.Stdout, json: asJSON, fd: fd}
+	l := &live{ix: ix, opts: opts, ui: env.Stderr, out: env.Stdout, now: env.now, json: asJSON, fd: fd}
 	return l.run(bufio.NewReader(env.Stdin))
 }
 
@@ -194,9 +195,10 @@ func (l *live) draw() {
 	b.WriteString(string(l.query))
 	lines := 1
 
+	now := l.now()
 	for i, r := range l.res {
 		b.WriteString("\r\n")
-		line := truncate(fmt.Sprintf("  %-46s  %9.4f, %9.4f  %s", place(r), r.Lat, r.Lon, detail(r)), width-1)
+		line := truncate(fmt.Sprintf("  %-46s  %9.4f, %9.4f  %s", place(r), r.Lat, r.Lon, detail(l.ix, r, now)), width-1)
 		if i == l.sel {
 			b.WriteString("\x1b[7m" + line + "\x1b[0m")
 		} else {
@@ -244,7 +246,7 @@ func (l *live) finish(accept bool) error {
 	if l.json {
 		enc := json.NewEncoder(l.out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+		return enc.Encode(toQueryResult(l.ix, r, l.now()))
 	}
 	_, err := fmt.Fprintf(l.out, "%s\t%.5f\t%.5f\n", place(r), r.Lat, r.Lon)
 	return err

@@ -81,6 +81,21 @@ func runQuery(env Env, args []string) error {
 	return one(env, ix, strings.Join(fs.Args(), " "), opts, *asJSON, false)
 }
 
+type queryResult struct {
+	index.Result
+	LocalTime string `json:"localTime,omitempty"`
+}
+
+func toQueryResult(ix *index.Index, r index.Result, now time.Time) queryResult {
+	qr := queryResult{Result: r}
+	if r.Timezone != "" {
+		if lt, err := ix.ToLocal(r.Timezone, now); err == nil {
+			qr.LocalTime = lt.Format(time.RFC3339)
+		}
+	}
+	return qr
+}
+
 func one(env Env, ix *index.Index, q string, opts index.SearchOptions, asJSON, timed bool) error {
 	start := time.Now()
 	res, err := ix.Search(q, opts)
@@ -88,18 +103,23 @@ func one(env Env, ix *index.Index, q string, opts index.SearchOptions, asJSON, t
 		return err
 	}
 	took := time.Since(start)
+	now := env.now()
 
 	if asJSON {
+		out := make([]queryResult, len(res))
+		for i, r := range res {
+			out[i] = toQueryResult(ix, r, now)
+		}
 		enc := json.NewEncoder(env.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(res)
+		return enc.Encode(out)
 	}
 	if len(res) == 0 {
 		fmt.Fprintf(env.Stdout, "no matches for %q\n", q)
 		return nil
 	}
 	for _, r := range res {
-		fmt.Fprintf(env.Stdout, "  %-46s  %9.4f, %9.4f  %s\n", place(r), r.Lat, r.Lon, detail(r))
+		fmt.Fprintf(env.Stdout, "  %-46s  %9.4f, %9.4f  %s\n", place(r), r.Lat, r.Lon, detail(ix, r, now))
 	}
 	if timed {
 		fmt.Fprintf(env.Stdout, "  (%d results in %s)\n", len(res), took.Round(time.Microsecond))
@@ -118,14 +138,18 @@ func place(r index.Result) string {
 	return strings.Join(parts, ", ")
 }
 
-func detail(r index.Result) string {
+func detail(ix *index.Index, r index.Result, now time.Time) string {
 	var parts []string
 	if r.Population > 0 {
 		parts = append(parts, fmt.Sprintf("pop %d", r.Population))
 	}
 	parts = append(parts, r.Kind)
 	if r.Timezone != "" {
-		parts = append(parts, r.Timezone)
+		if lt, err := ix.ToLocal(r.Timezone, now); err == nil {
+			parts = append(parts, fmt.Sprintf("%s (%s)", r.Timezone, lt.Format("2006-01-02 15:04 MST")))
+		} else {
+			parts = append(parts, r.Timezone)
+		}
 	}
 	return strings.Join(parts, ", ")
 }
