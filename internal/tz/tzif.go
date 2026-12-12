@@ -143,12 +143,12 @@ func (z *Zone) Name() string { return z.name }
 func (z *Zone) Location() *time.Location { return z.loc }
 
 type tzifCounts struct {
-	isutcnt uint32
+	isutcnt  uint32
 	isstdcnt uint32
-	leapcnt uint32
-	timecnt uint32
-	typecnt uint32
-	charcnt uint32
+	leapcnt  uint32
+	timecnt  uint32
+	typecnt  uint32
+	charcnt  uint32
 }
 
 func readCounts(b []byte) (tzifCounts, error) {

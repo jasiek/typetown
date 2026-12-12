@@ -16,11 +16,11 @@ import (
 )
 
 const (
-	tzMagic          = "TTTZ"
-	tzFormatVersion  = 1
-	tzHeaderSize     = 28
-	tzZoneEntrySize  = 16
-	maxTimezones     = 0xFFFE // 0 is reserved for "unassigned"
+	tzMagic         = "TTTZ"
+	tzFormatVersion = 1
+	tzHeaderSize    = 28
+	tzZoneEntrySize = 16
+	maxTimezones    = 0xFFFE // 0 is reserved for "unassigned"
 )
 
 // tzStore is the read-only view of the optional auxiliary timezones.bin file.

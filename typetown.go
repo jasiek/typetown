@@ -120,6 +120,10 @@ type Result struct {
 	Population int64 `json:"population,omitempty"`
 	// Kind is the GeoNames feature code: PPL, PPLA, PPLC and so on.
 	Kind string `json:"kind"`
+	// Timezone is the place's IANA timezone identifier (such as "Europe/London").
+	// Empty when the auxiliary timezone dataset is not present or GeoNames has
+	// no timezone for the place.
+	Timezone string `json:"timezone,omitempty"`
 	// Score is the rank score. Comparable within one result set, and not
 	// meaningful between them.
 	Score float64 `json:"score"`
@@ -149,7 +153,8 @@ func (x *Index) Search(query string, opts SearchOptions) ([]Result, error) {
 	for i, h := range hits {
 		out[i] = Result{
 			ID: h.ID, Name: h.Name, Region: h.Region, Country: h.Country, CC: h.CC,
-			Lat: h.Lat, Lon: h.Lon, Population: h.Population, Kind: h.Kind, Score: h.Score,
+			Lat: h.Lat, Lon: h.Lon, Population: h.Population, Kind: h.Kind,
+			Timezone: h.Timezone, Score: h.Score,
 		}
 	}
 	return out, nil
@@ -157,13 +162,14 @@ func (x *Index) Search(query string, opts SearchOptions) ([]Result, error) {
 
 // Stats describes what an index holds.
 type Stats struct {
-	Version     int    `json:"version"`
-	Built       string `json:"built"`
-	Records     int    `json:"records"`
-	Keys        int    `json:"keys"`
-	Postings    int    `json:"postings"`
-	HotPrefixes int    `json:"hotPrefixes"`
-	Filter      string `json:"filter"`
+	Version      int    `json:"version"`
+	Built        string `json:"built"`
+	Records      int    `json:"records"`
+	Keys         int    `json:"keys"`
+	Postings     int    `json:"postings"`
+	HotPrefixes  int    `json:"hotPrefixes"`
+	Filter       string `json:"filter"`
+	HasTimezones bool   `json:"hasTimezones"`
 }
 
 // Stats reports what the open index holds.
@@ -175,5 +181,6 @@ func (x *Index) Stats() Stats {
 	return Stats{
 		Version: m.Version, Built: m.Built, Records: m.Records, Keys: m.Keys,
 		Postings: m.Postings, HotPrefixes: m.HotPrefixes, Filter: m.Filter,
+		HasTimezones: x.ix.HasTimezones(),
 	}
 }

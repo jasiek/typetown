@@ -2,12 +2,16 @@ package typetown_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jasiek/typetown"
 	"github.com/jasiek/typetown/internal/testindex"
@@ -100,13 +104,14 @@ func get(t *testing.T, h http.Handler, target string) (*http.Response, response)
 type response struct {
 	Query   string `json:"query"`
 	Results []struct {
-		ID      int32   `json:"id"`
-		Name    string  `json:"name"`
-		Region  string  `json:"region"`
-		Country string  `json:"country"`
-		CC      string  `json:"cc"`
-		Lat     float64 `json:"lat"`
-		Lon     float64 `json:"lon"`
+		ID       int32   `json:"id"`
+		Name     string  `json:"name"`
+		Region   string  `json:"region"`
+		Country  string  `json:"country"`
+		CC       string  `json:"cc"`
+		Lat      float64 `json:"lat"`
+		Lon      float64 `json:"lon"`
+		Timezone string  `json:"timezone"`
 	} `json:"results"`
 	Error string `json:"error"`
 }
@@ -131,6 +136,9 @@ func TestHandler(t *testing.T) {
 		}
 		if first.Lat == 0 || first.Lon == 0 {
 			t.Errorf("coordinates missing: %+v", first)
+		}
+		if first.Timezone != "Europe/London" {
+			t.Errorf("first timezone = %q, want Europe/London", first.Timezone)
 		}
 	})
 
@@ -560,5 +568,122 @@ func TestHandlerIsConcurrencySafe(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+func TestTimezones(t *testing.T) {
+	ix := openFixture(t)
+
+	if !ix.HasTimezones() || !ix.Stats().HasTimezones {
+		t.Fatal("expected auxiliary timezone data to be loaded")
+	}
+	if len(ix.Timezones()) == 0 {
+		t.Fatal("Timezones() returned empty list")
+	}
+
+	res, err := ix.Search("london", typetown.SearchOptions{Limit: 2})
+	if err != nil || len(res) < 2 {
+		t.Fatalf("Search(london) = (%+v, %v)", res, err)
+	}
+	if res[0].Timezone != "Europe/London" || res[1].Timezone != "America/New_York" {
+		t.Errorf("timezones = %q, %q; want Europe/London, America/New_York", res[0].Timezone, res[1].Timezone)
+	}
+
+	// UTC -> local -> UTC round-trip.
+	utc := time.Date(2025, 7, 15, 16, 30, 0, 0, time.UTC)
+	nyLocal, err := ix.ToLocal("America/New_York", utc)
+	if err != nil {
+		t.Fatalf("ToLocal: %v", err)
+	}
+	if nyLocal.Hour() != 12 || nyLocal.Minute() != 30 {
+		t.Errorf("NY summer local = %v, want 12:30", nyLocal)
+	}
+	back, err := ix.ToUTC("America/New_York", nyLocal, typetown.DSTStrict)
+	if err != nil || !back.Equal(utc) {
+		t.Errorf("ToUTC round-trip = (%v, %v), want %v", back, err, utc)
+	}
+
+	// Spring-forward gap: 2025-03-09 02:30 in America/New_York does not exist.
+	gapWall := time.Date(2025, 3, 9, 2, 30, 0, 0, time.UTC)
+	_, err = ix.ToUTC("America/New_York", gapWall, typetown.DSTStrict)
+	if !errors.Is(err, typetown.ErrNonExistentTime) {
+		t.Fatalf("gap err = %v, want ErrNonExistentTime", err)
+	}
+	var gapErr *typetown.NonExistentTimeError
+	if !errors.As(err, &gapErr) || gapErr.Gap != time.Hour {
+		t.Fatalf("gapErr = %#v, want 1h gap", gapErr)
+	}
+	shifted, err := ix.ToUTC("America/New_York", gapWall, typetown.DSTEarlier)
+	if err != nil || !shifted.Equal(gapErr.Adjusted) {
+		t.Errorf("DSTEarlier on gap = (%v, %v), want %v", shifted, err, gapErr.Adjusted)
+	}
+
+	// Fall-back fold: 2025-11-02 01:30 in America/New_York occurs twice.
+	foldWall := time.Date(2025, 11, 2, 1, 30, 0, 0, time.UTC)
+	_, err = ix.ToUTC("America/New_York", foldWall, typetown.DSTStrict)
+	if !errors.Is(err, typetown.ErrAmbiguousTime) {
+		t.Fatalf("fold err = %v, want ErrAmbiguousTime", err)
+	}
+	var ambErr *typetown.AmbiguousTimeError
+	if !errors.As(err, &ambErr) {
+		t.Fatalf("expected *AmbiguousTimeError, got %T", err)
+	}
+	earlier, err := ix.ToUTC("America/New_York", foldWall, typetown.DSTEarlier)
+	if err != nil || !earlier.Equal(ambErr.Earlier) {
+		t.Errorf("DSTEarlier = (%v, %v), want %v", earlier, err, ambErr.Earlier)
+	}
+	later, err := ix.ToUTC("America/New_York", foldWall, typetown.DSTLater)
+	if err != nil || !later.Equal(ambErr.Later) {
+		t.Errorf("DSTLater = (%v, %v), want %v", later, err, ambErr.Later)
+	}
+
+	// Location returns a usable *time.Location backed by embedded TZif data.
+	loc, err := ix.Location("Pacific/Auckland")
+	if err != nil {
+		t.Fatalf("Location: %v", err)
+	}
+	if _, off := time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC).In(loc).Zone(); off != 13*3600 {
+		t.Errorf("Auckland Jan offset = %d, want +46800", off)
+	}
+
+	// Unknown timezone returns ErrUnknownTimezone.
+	if _, err := ix.Location("Invalid/Zone"); !errors.Is(err, typetown.ErrUnknownTimezone) {
+		t.Errorf("unknown zone err = %v, want ErrUnknownTimezone", err)
+	}
+}
+
+func TestTimezonesOptionalWhenAbsent(t *testing.T) {
+	dir := testindex.Build(t)
+	if err := os.Remove(filepath.Join(dir, "timezones.bin")); err != nil {
+		t.Fatal(err)
+	}
+	ix, err := typetown.Open(dir)
+	if err != nil {
+		t.Fatalf("Open without timezones.bin: %v", err)
+	}
+	defer ix.Close()
+
+	if ix.HasTimezones() || ix.Stats().HasTimezones {
+		t.Error("HasTimezones = true without timezones.bin, want false")
+	}
+
+	// Search and HTTP JSON omit timezone cleanly.
+	rec := httptest.NewRecorder()
+	typetown.Handler(ix).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?q=london", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `"timezone"`) {
+		t.Errorf("JSON included timezone key when aux file absent: %s", rec.Body.String())
+	}
+
+	if _, err := ix.ToLocal("Europe/London", time.Now()); !errors.Is(err, typetown.ErrNoTimezones) {
+		t.Errorf("ToLocal err = %v, want ErrNoTimezones", err)
+	}
+	if _, err := ix.ToUTC("Europe/London", time.Now(), typetown.DSTStrict); !errors.Is(err, typetown.ErrNoTimezones) {
+		t.Errorf("ToUTC err = %v, want ErrNoTimezones", err)
+	}
+	if _, err := ix.Location("Europe/London"); !errors.Is(err, typetown.ErrNoTimezones) {
+		t.Errorf("Location err = %v, want ErrNoTimezones", err)
 	}
 }
