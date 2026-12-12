@@ -179,7 +179,7 @@ places, err := ix.Search("spr", typetown.SearchOptions{Limit: 20, Countries: []s
 `typetown build` writes an auxiliary `timezones.bin` file beside the core index
 files (pass `-no-timezones` to omit it, or `-tzdata <dir-or-zip>` to choose a
 specific IANA zoneinfo source). It stores each place's IANA timezone ID and the
-full RFC 8536/9636 TZif rules (historical transitions plus the POSIX summer-time
+full RFC 8536 TZif (versions 1–3) rules (historical transitions plus the POSIX summer-time
 footer) for every referenced zone, so conversions need no host OS tzdata at
 runtime.
 

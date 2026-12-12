@@ -80,12 +80,20 @@ jobs:
         id: code
         run: |
           set -euo pipefail
+          tzdata="$(go env GOROOT)/lib/time/zoneinfo.zip"
+          test -f "$tzdata" || { echo "missing tzdata archive at $tzdata"; exit 1; }
+          tz_sha=$(sha256sum "$tzdata" | cut -d' ' -f1)
+          echo "TZDATA=$tzdata" >> "$GITHUB_ENV"
+          echo "TZDATA_SHA=$tz_sha" >> "$GITHUB_ENV"
+
           files=$({ git ls-files 'internal/index/*.go' 'internal/geonames/*.go' \
                       'internal/tz/*.go' internal/cli/build.go go.mod go.sum \
                     | grep -v '_test\.go$'; } || true)
           test -n "$files" || { echo "no builder sources matched"; exit 1; }
           echo "$files"
-          fp=$(echo "$files" | xargs sha256sum | sha256sum | cut -c1-8)
+          echo "tzdata: $tzdata ($tz_sha)"
+          fp=$({ echo "$files" | xargs sha256sum; echo "$tz_sha  zoneinfo.zip"; } \
+               | sha256sum | cut -c1-8)
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
 
       # The other half, in four HEAD requests rather than 625 MB. Content-Length
@@ -170,6 +178,8 @@ jobs:
 
       - name: Build the index
         if: steps.published.outputs.current != 'true'
+        env:
+          ZONEINFO: ${{ env.TZDATA }}
         run: make index
 
       # An index that cannot answer a query is not worth publishing, and the
@@ -178,9 +188,11 @@ jobs:
         if: steps.published.outputs.current != 'true'
         run: |
           set -euo pipefail
+          test -s index/timezones.bin || { echo "missing index/timezones.bin"; exit 1; }
           out=$(go run ./cmd/typetown query -index index -json -limit 3 london)
           echo "$out"
           echo "$out" | grep -qi london
+          echo "$out" | grep -q '"timezone": "Europe/London"'
 
       # SOURCES.txt goes both inside the archive, so a downloaded index can be
       # traced back to where it came from, and beside it, so the next run can
@@ -198,6 +210,7 @@ jobs:
             echo "key:     $KEY"
             echo "data:    $DATA_FP"
             echo "builder: $CODE_FP"
+            echo "tzdata:  $TZDATA_SHA"
             echo "built:   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "commit:  $GITHUB_SHA"
             echo "run:     $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

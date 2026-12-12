@@ -46,6 +46,9 @@ jobs:
               -o "dist/$name/typetown${ext}" ./cmd/typetown
             cp README.md LICENSE "dist/$name/" 2>/dev/null || cp README.md "dist/$name/"
             if [ "$os" = windows ]; then
+              # Windows lacks /usr/share/zoneinfo, so ship Go's IANA zoneinfo.zip
+              # beside typetown.exe for `typetown build` to pick up automatically.
+              cp "$(go env GOROOT)/lib/time/zoneinfo.zip" "dist/$name/zoneinfo.zip"
               (cd dist && zip -qr "${name}.zip" "$name")
             else
               (cd dist && tar -czf "${name}.tar.gz" "$name")

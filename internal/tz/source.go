@@ -22,7 +22,8 @@ type Source struct {
 // $GOROOT/lib/time/zoneinfo.zip).
 //
 // When path is empty, OpenSource checks $ZONEINFO, standard system zoneinfo
-// directories, and finally $GOROOT/lib/time/zoneinfo.zip.
+// directories, a zoneinfo.zip shipped alongside the executable (such as in the
+// Windows release archive), and finally $GOROOT/lib/time/zoneinfo.zip.
 func OpenSource(path string) (*Source, error) {
 	if path != "" {
 		return openExplicitSource(path)
@@ -36,6 +37,9 @@ func OpenSource(path string) (*Source, error) {
 		"/usr/lib/locale/TZ",
 		"/etc/zoneinfo",
 	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "zoneinfo.zip"))
+	}
 	if goroot := runtime.GOROOT(); goroot != "" {
 		candidates = append(candidates, filepath.Join(goroot, "lib", "time", "zoneinfo.zip"))
 	}
@@ -44,7 +48,7 @@ func OpenSource(path string) (*Source, error) {
 			return src, nil
 		}
 	}
-	return nil, fmt.Errorf("no IANA tzdata found (checked $ZONEINFO, system zoneinfo dirs, and $GOROOT/lib/time/zoneinfo.zip)")
+	return nil, fmt.Errorf("no IANA tzdata found (checked $ZONEINFO, system zoneinfo dirs, zoneinfo.zip beside executable, and $GOROOT/lib/time/zoneinfo.zip)")
 }
 
 func openExplicitSource(path string) (*Source, error) {
