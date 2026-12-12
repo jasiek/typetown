@@ -22,6 +22,8 @@ func runBuild(env Env, args []string) error {
 		minPop    = fs.Int64("min-population", 0, "skip places below this population")
 		parts     = fs.Bool("include-parts", false, "include PPLX, sections of a populated place")
 		noAlts    = fs.Bool("no-alt-names", false, "skip alternateNamesV2.zip, indexing only primary names")
+		noTZ      = fs.Bool("no-timezones", false, "skip building the auxiliary timezones.bin dataset")
+		tzData    = fs.String("tzdata", "", "zoneinfo directory or zip archive for timezone rules (default: auto-detect)")
 		quiet     = fs.Bool("quiet", false, "suppress progress output")
 	)
 	fs.Usage = func() {
@@ -40,6 +42,8 @@ func runBuild(env Env, args []string) error {
 		Admin1Path:  filepath.Join(*sources, "admin1CodesASCII.txt"),
 		CountryPath: filepath.Join(*sources, "countryInfo.txt"),
 		OutDir:      *out,
+		NoTimezones: *noTZ,
+		TZDataPath:  *tzData,
 		Filter: geonames.Filter{
 			MinPopulation: *minPop,
 			IncludeParts:  *parts,

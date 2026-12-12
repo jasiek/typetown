@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           files=$({ git ls-files 'internal/index/*.go' 'internal/geonames/*.go' \
-                      internal/cli/build.go go.mod go.sum \
+                      'internal/tz/*.go' internal/cli/build.go go.mod go.sum \
                     | grep -v '_test\.go$'; } || true)
           test -n "$files" || { echo "no builder sources matched"; exit 1; }
           echo "$files"

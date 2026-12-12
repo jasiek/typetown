@@ -2,8 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jasiek/typetown/internal/testindex"
 )
 
 // run executes the CLI with args and returns the exit code plus what was
@@ -113,5 +117,29 @@ func TestUsageListsEveryCommand(t *testing.T) {
 func TestVersionIsNeverEmpty(t *testing.T) {
 	if Version() == "" {
 		t.Error("Version() = \"\", want a non-empty string")
+	}
+}
+
+func TestQueryDisplaysTimezoneWhenPresent(t *testing.T) {
+	dir := testindex.Build(t)
+
+	code, stdout, stderr := run(t, "query", "-index", dir, "-limit", "1", "london")
+	if code != exitOK || stderr != "" {
+		t.Fatalf("query failed: code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "Europe/London") {
+		t.Errorf("query stdout = %q, want Europe/London", stdout)
+	}
+
+	// Removing timezones.bin makes query omit the timezone without error.
+	if err := os.Remove(filepath.Join(dir, "timezones.bin")); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = run(t, "query", "-index", dir, "-limit", "1", "london")
+	if code != exitOK || stderr != "" {
+		t.Fatalf("query without timezones.bin failed: code=%d stderr=%q", code, stderr)
+	}
+	if strings.Contains(stdout, "Europe/London") {
+		t.Errorf("query stdout still contains timezone after removal: %q", stdout)
 	}
 }

@@ -119,10 +119,15 @@ func place(r index.Result) string {
 }
 
 func detail(r index.Result) string {
+	var parts []string
 	if r.Population > 0 {
-		return fmt.Sprintf("pop %d, %s", r.Population, r.Kind)
+		parts = append(parts, fmt.Sprintf("pop %d", r.Population))
 	}
-	return r.Kind
+	parts = append(parts, r.Kind)
+	if r.Timezone != "" {
+		parts = append(parts, r.Timezone)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // terminalFd reports the file descriptor behind r when it is an interactive

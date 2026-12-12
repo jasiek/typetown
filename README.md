@@ -174,6 +174,34 @@ exactly the best `Limit` of them.
 places, err := ix.Search("spr", typetown.SearchOptions{Limit: 20, Countries: []string{"US", "CA"}})
 ```
 
+### Time zones and summer time rules
+
+`typetown build` writes an auxiliary `timezones.bin` file beside the core index
+files (pass `-no-timezones` to omit it, or `-tzdata <dir-or-zip>` to choose a
+specific IANA zoneinfo source). It stores each place's IANA timezone ID and the
+full RFC 8536/9636 TZif rules (historical transitions plus the POSIX summer-time
+footer) for every referenced zone, so conversions need no host OS tzdata at
+runtime.
+
+`Open` loads `timezones.bin` speculatively: if the file is absent, the index
+still opens and searches normally with `Result.Timezone` empty and
+`ix.HasTimezones() == false`. When present, `Search` populates `Result.Timezone`
+and the index exposes UTC ↔ local conversion helpers with explicit handling of
+DST spring-forward gaps and fall-back ambiguities:
+
+```go
+utc := time.Date(2025, 7, 15, 16, 30, 0, 0, time.UTC)
+local, err := ix.ToLocal(places[0].Timezone, utc)
+
+// Interpret a wall-clock time in the zone and convert back to UTC.
+// DSTStrict returns *typetown.AmbiguousTimeError or *typetown.NonExistentTimeError;
+// DSTEarlier and DSTLater resolve folds and gaps automatically.
+back, err := ix.ToUTC(places[0].Timezone, local, typetown.DSTStrict)
+
+// Or obtain a standard *time.Location backed by the embedded TZif data.
+loc, err := ix.Location(places[0].Timezone)
+```
+
 ### A ready-to-attach endpoint
 
 `Handler` returns an `http.Handler` that answers lookups as JSON. It handles one
@@ -368,8 +396,10 @@ would rather have the snapshot.
 
 ## The index on disk
 
-Nine files, in five layers. The diagram follows London through every one of
-them, with the numbers the published index actually holds: each box is a file,
+Nine core files, in five layers, plus an optional auxiliary `timezones.bin`
+carrying per-record timezone IDs and embedded IANA TZif rules (loaded
+speculatively when present). The diagram follows London through every core file,
+with the numbers the published index actually holds: each box is a file,
 the highlighted entry is the one the query lands on, and each arrow is a number
 stored in one file that addresses another. Every hop is one of those numbers, so
 a query resolves by arithmetic rather than by scanning.
